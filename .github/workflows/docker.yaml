@@ -59,4 +59,6 @@ jobs:
           tags: shifts-slackbot:test
           cache-from: type=gha
       - if: github.event_name == 'pull_request'
-        run: docker run --rm shifts-slackbot:test --help
+        run: |
+          docker run --rm shifts-slackbot:test shifts-slackbot-service --help
+          docker run --rm shifts-slackbot:test shifts-slackbot --help
