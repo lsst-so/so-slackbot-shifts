@@ -12,7 +12,7 @@ Phalanx (Tiago's advice), so the image now runs `shifts-slackbot-service`.
 ## Image
 
 `.github/workflows/docker.yaml` builds the `Dockerfile` on every pull request
-and pushes to **`ghcr.io/lsst-so/so-shifts-slackbot`** on every push to `main`
+and pushes to **`ghcr.io/lsst-so/so-slackbot-shifts`** on every push to `main`
 (tags `latest`, `main`, `sha-<short sha>`) and on `v*` version tags
 (`X.Y.Z`, `X.Y`). Pin a version tag or a `sha-` tag in the deployment.
 
@@ -21,8 +21,8 @@ public or with an image pull secret.
 
 The image's default command is `shifts-slackbot-service`. The one-shot CLI is
 in the image too, for checks:
-`docker run … ghcr.io/lsst-so/so-shifts-slackbot shifts-slackbot --sheet-only`,
-or `kubectl exec deploy/so-shifts-slackbot -- shifts-slackbot --dry-run` in
+`docker run … ghcr.io/lsst-so/so-slackbot-shifts shifts-slackbot --sheet-only`,
+or `kubectl exec deploy/so-slackbot-shifts -- shifts-slackbot --dry-run` in
 the running pod. The image needs no volume and writes nothing to disk.
 
 ## How the service runs
@@ -105,26 +105,26 @@ A plain Kubernetes version, to turn into the Phalanx chart:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: so-shifts-slackbot
+  name: so-slackbot-shifts
 spec:
   replicas: 1                # never more: two pods would sync twice
   strategy:
     type: Recreate           # stop the old pod before the new one starts
   selector:
-    matchLabels: {app: so-shifts-slackbot}
+    matchLabels: {app: so-slackbot-shifts}
   template:
     metadata:
-      labels: {app: so-shifts-slackbot}
+      labels: {app: so-slackbot-shifts}
     spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
       containers:
         - name: shifts-slackbot
-          image: ghcr.io/lsst-so/so-shifts-slackbot:<tag>
+          image: ghcr.io/lsst-so/so-slackbot-shifts:<tag>
           envFrom:
             - secretRef:
-                name: so-shifts-slackbot  # the four secrets above
+                name: so-slackbot-shifts  # the four secrets above
           env:
             - name: SLACK_STATUS_CHANNEL
               value: "<status channel>"

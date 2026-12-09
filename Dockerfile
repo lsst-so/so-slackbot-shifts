@@ -45,10 +45,10 @@ USER shiftsbot
 WORKDIR /home/shiftsbot
 
 # The source label lets GitHub Container Registry link the image to this repo.
-LABEL org.opencontainers.image.source="https://github.com/lsst-so/so-shifts-slackbot" \
+LABEL org.opencontainers.image.source="https://github.com/lsst-so/so-slackbot-shifts" \
       org.opencontainers.image.description="Rubin Observatory shifts Slack bot: syncs Slack user groups from the Unified Summit Shifts Schedule"
 
 # Default: the service. For a one-off run, override the command, e.g.
-#   docker run … ghcr.io/lsst-so/so-shifts-slackbot shifts-slackbot --dry-run
+#   docker run … ghcr.io/lsst-so/so-slackbot-shifts shifts-slackbot --dry-run
 ENTRYPOINT ["tini", "--"]
 CMD ["shifts-slackbot-service"]

@@ -1,4 +1,4 @@
-# so-shifts-slackbot
+# so-slackbot-shifts
 
 Reads the Unified Shift Schedule spreadsheet (`Summary` tab) and updates Slack user groups
 with the current shift assignments:
@@ -117,7 +117,7 @@ running and syncs every day at 08:00 Chile time (`SYNC_TIME`,
 process, so the service's memory does not grow over time.
 
 The service is deployed as a Kubernetes Deployment on the Base Test Stand from
-the image `ghcr.io/lsst-so/so-shifts-slackbot`: see
+the image `ghcr.io/lsst-so/so-slackbot-shifts`: see
 [docs/deployment.md](docs/deployment.md). Until that is live, the GitHub Actions
 workflow runs it daily ([docs/github-actions.md](docs/github-actions.md)).
 

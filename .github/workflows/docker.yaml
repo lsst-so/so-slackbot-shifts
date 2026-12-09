@@ -10,7 +10,7 @@ on:
 
 # Build on every PR to catch a broken Dockerfile early; only push an image
 # on a push to main or a version tag. The Base Test Stand pulls
-# ghcr.io/lsst-so/so-shifts-slackbot (see docs/deployment.md).
+# ghcr.io/lsst-so/so-slackbot-shifts (see docs/deployment.md).
 jobs:
   build:
     runs-on: ubuntu-latest
