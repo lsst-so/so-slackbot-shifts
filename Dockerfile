@@ -1,8 +1,9 @@
 # syntax=docker/dockerfile:1
 #
-# One-shot image: each container run reads today's shifts and updates the
-# Slack groups, then exits. The schedule lives outside the image (a
-# Kubernetes CronJob on the Base Test Stand — see docs/deployment.md).
+# Long-running image: the container stays up and syncs the Slack groups every
+# day at SYNC_TIME (default 08:00 America/Santiago). Each sync runs in a
+# short-lived child process, so memory does not build up (see
+# so_shifts_slackbot/service.py and docs/deployment.md).
 
 # --- build: install the locked dependencies into /app/.venv -----------------
 FROM python:3.13-slim AS build
@@ -25,8 +26,8 @@ RUN uv sync --frozen --no-dev --no-editable
 # --- runtime -----------------------------------------------------------------
 FROM python:3.13-slim
 
-# tini as PID 1 forwards SIGTERM, so a CronJob deadline or pod deletion stops
-# the run at once instead of waiting out the kill grace period.
+# tini as PID 1 forwards SIGTERM to the service, which then stops after the
+# current sync, and reaps the sync child processes.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tini \
     && rm -rf /var/lib/apt/lists/*
@@ -47,4 +48,7 @@ WORKDIR /home/shiftsbot
 LABEL org.opencontainers.image.source="https://github.com/lsst-so/so-shifts-slackbot" \
       org.opencontainers.image.description="Rubin Observatory shifts Slack bot: syncs Slack user groups from the Unified Summit Shifts Schedule"
 
-ENTRYPOINT ["tini", "--", "shifts-slackbot"]
+# Default: the service. For a one-off run, override the command, e.g.
+#   docker run … ghcr.io/lsst-so/so-shifts-slackbot shifts-slackbot --dry-run
+ENTRYPOINT ["tini", "--"]
+CMD ["shifts-slackbot-service"]

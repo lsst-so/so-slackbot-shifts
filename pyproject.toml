@@ -9,10 +9,13 @@ dependencies = [
     "google-auth-oauthlib>=1.2",
     "slack-sdk>=3.0",
     "python-dotenv>=1.2.2",
+    # zoneinfo needs it in slim containers, which have no system time zone data.
+    "tzdata>=2024.1",
 ]
 
 [project.scripts]
 shifts-slackbot = "so_shifts_slackbot.cli:main"
+shifts-slackbot-service = "so_shifts_slackbot.service:main"
 
 [build-system]
 requires = ["hatchling"]
