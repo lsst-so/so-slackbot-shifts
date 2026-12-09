@@ -6,6 +6,7 @@ with the current shift assignments:
 - `@summit-sup-sci` — Support Scientist on shift
 - `@os-day-shift` — Operations Specialist day shift
 - `@os-night-shift` — Operations Specialist night shift
+- `@morning-tailgate-shift` — person on the morning tailgate rotation
 
 Optionally posts a one-line run summary to a Slack channel, with warnings and errors in a thread.
 
@@ -40,6 +41,7 @@ shifts-slackbot [--date YYYY-MM-DD] [--dry-run] [--sheet-only] [-v]
 | `SLACK_GROUP_SUPSCI` | No | Override the `summit-sup-sci` group handle (e.g. for testing) |
 | `SLACK_GROUP_DAY` | No | Override the `os-day-shift` group handle |
 | `SLACK_GROUP_NIGHT` | No | Override the `os-night-shift` group handle |
+| `SLACK_GROUP_TAILGATE` | No | Override the `morning-tailgate-shift` group handle |
 
 `SHIFT_SHEET_ID` (a single spreadsheet id) is deprecated. It is still accepted
 for every year when `SHIFT_SHEET_IDS` is not set.
@@ -69,7 +71,7 @@ channel, with the reason in a thread, if it cannot read the spreadsheet:
 
 - no spreadsheet configured for the date's year,
 - spreadsheet not found or not shared with the bot's Google account,
-- a tab (`Summary`, `OS`, `SupSci`) is missing or renamed,
+- a tab (`Summary`, `OS`, `SupSci`, `Tailgate`) is missing or renamed,
 - the Google OAuth token is expired or revoked,
 - the date is not in the `Summary` tab's date row (row 2),
 - the settings are invalid (e.g. `SHIFT_SHEET_IDS` is not valid JSON) —
@@ -80,8 +82,8 @@ channel, with the reason in a thread, if it cannot read the spreadsheet:
 The bot then exits without touching any Slack group. Alerts never include the
 spreadsheet id. `--dry-run` and `--sheet-only` print the error but do not post.
 
-Sheet problems that do not stop the run — initials not found in the `OS` or
-`SupSci` roster, or a `!` cell — are listed as warnings in the run summary's
+Sheet problems that do not stop the run — initials not found in the `OS`,
+`SupSci` or `Tailgate` roster, or a `!` cell — are listed as warnings in the run summary's
 thread, including on days with no assignments.
 
 Within `SHEET_LOOKAHEAD_DAYS` (default 30) of the new year, every run also adds
