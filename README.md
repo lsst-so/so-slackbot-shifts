@@ -111,8 +111,13 @@ fails with a "No Google token" alert instead of waiting for a browser.
 
 ## Scheduling
 
-The bot runs once a day and exits. It is deployed as a Kubernetes CronJob on the
-Base Test Stand from the image `ghcr.io/lsst-so/so-shifts-slackbot`: see
+`shifts-slackbot` syncs once and exits. `shifts-slackbot-service` stays
+running and syncs every day at 08:00 Chile time (`SYNC_TIME`,
+`SYNC_TIMEZONE`), plus once at start-up. Each sync runs in a short-lived child
+process, so the service's memory does not grow over time.
+
+The service is deployed as a Kubernetes Deployment on the Base Test Stand from
+the image `ghcr.io/lsst-so/so-shifts-slackbot`: see
 [docs/deployment.md](docs/deployment.md). Until that is live, the GitHub Actions
 workflow runs it daily ([docs/github-actions.md](docs/github-actions.md)).
 
@@ -122,7 +127,9 @@ To run the image locally:
 docker build -t shifts-slackbot .
 docker run --rm --env-file .env \
   -e GSPREAD_TOKEN_JSON="$(cat ~/.config/gspread/authorized_user.json)" \
-  shifts-slackbot --sheet-only
+  shifts-slackbot shifts-slackbot --sheet-only
 ```
+
+Without a command the container starts the service.
 
 `.env` must be in Docker's format for this: one line per variable, no quotes.
