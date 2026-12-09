@@ -1,4 +1,4 @@
-# Setup Guide — so-shifts-slackbot
+# Setup Guide — so-slackbot-shifts
 
 Start-to-finish instructions for getting the bot running on a new machine.
 
@@ -22,8 +22,8 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 ## 1. Clone and install
 
 ```bash
-git clone https://github.com/b1quint/so-shifts-slackbot.git
-cd so-shifts-slackbot
+git clone https://github.com/lsst-so/so-slackbot-shifts.git
+cd so-slackbot-shifts
 uv sync
 ```
 

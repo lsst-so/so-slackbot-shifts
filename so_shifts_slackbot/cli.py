@@ -111,19 +111,25 @@ def main(argv: list[str] | None = None) -> None:
 
 
 def _alert_config_error(message: str) -> None:
-    """Best-effort alert when the settings themselves are broken.
+    """Best-effort alert when the settings themselves are broken."""
+    alert_from_env(message, date.today())
+
+
+def alert_from_env(message: str, target_date: date) -> None:
+    """Best-effort failure alert that does not need valid Settings.
 
     Uses SLACK_BOT_TOKEN and SLACK_STATUS_CHANNEL straight from the
-    environment, since Settings could not be built.
+    environment. Also used by the long-running service for failures the
+    sync process could not report itself (killed, timed out).
     """
     token = os.environ.get("SLACK_BOT_TOKEN", "")
     channel = os.environ.get("SLACK_STATUS_CHANNEL", "")
     if not token or not channel:
         return
     try:
-        post_failure(make_client(Settings(slack_bot_token=token)), channel, date.today(), message)
+        post_failure(make_client(Settings(slack_bot_token=token)), channel, target_date, message)
     except Exception:
-        logging.getLogger(__name__).exception("Could not post the configuration alert")
+        logging.getLogger(__name__).exception("Could not post the failure alert")
 
 
 def _scrub(message: str, settings: Settings) -> str:

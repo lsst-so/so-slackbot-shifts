@@ -1,0 +1,23 @@
+# The image only needs pyproject.toml, uv.lock, README.md and
+# so_shifts_slackbot/ (see Dockerfile). Keep secrets and noise out.
+.git
+.github
+.gitignore
+.venv
+venv
+__pycache__
+*.py[cod]
+.env
+*.env
+*.json
+.pytest_cache
+.ruff_cache
+build
+dist
+*.egg-info
+tests
+docs
+assets
+HANDOFF.md
+Dockerfile
+.dockerignore

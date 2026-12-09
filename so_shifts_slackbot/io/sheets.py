@@ -3,10 +3,12 @@
 This is the only module that imports gspread. All parsing functions are pure
 (take plain grids, return plain objects) so they are unit-testable without auth.
 
-Auth: OAuth user credentials via gspread.oauth() — authorize once in a browser,
-token cached at ~/.config/gspread/. The spreadsheet is chosen per year with
-Settings.sheet_id_for(target_date.year) — one Unified Summit Shifts Schedule
-file per year.
+Auth: OAuth user credentials. Containers and CI pass the token in
+GSPREAD_TOKEN_JSON; on a workstation, gspread.oauth() authorizes once in a
+browser and caches the token at ~/.config/gspread/.
+
+The spreadsheet is chosen per year with Settings.sheet_id_for(target_date.year):
+one Unified Summit Shifts Schedule file per year.
 
 Cells are fetched with UNFORMATTED_VALUE so date cells come back as integer
 serials, converted by _to_date() via the Google Sheets origin (1899-12-30).
@@ -15,11 +17,14 @@ serials, converted by _to_date() via the Google Sheets origin (1899-12-30).
 from __future__ import annotations
 
 import logging
+import sys
 from datetime import date, datetime, timedelta
 from typing import Any
 
 import gspread
-from google.auth.exceptions import GoogleAuthError
+from google.auth.exceptions import DefaultCredentialsError, GoogleAuthError
+from google.oauth2.credentials import Credentials
+from gspread.auth import DEFAULT_AUTHORIZED_USER_FILENAME
 from gspread.exceptions import (
     APIError,
     GSpreadException,
@@ -58,6 +63,11 @@ def describe_read_error(exc: BaseException, year: int) -> str:
         )
     if isinstance(exc, WorksheetNotFound):
         return f"A tab is missing in {where} ({exc}) — was it renamed?"
+    if isinstance(exc, DefaultCredentialsError):
+        return (
+            f"No Google token to read {where} — set GSPREAD_TOKEN_JSON to the "
+            f"contents of authorized_user.json."
+        )
     if isinstance(exc, GoogleAuthError):
         return (
             f"Google sign-in failed while reading {where} ({exc}) — the OAuth token "
@@ -220,6 +230,19 @@ def parse_summary_grid(
 # ---------------------------------------------------------------------------
 
 def authorize(settings: Settings) -> gspread.Client:
+    """Return a gspread client for the configured Google account.
+
+    Uses ``GSPREAD_TOKEN_JSON`` when set (containers, CI). Otherwise uses the
+    cached token file, or opens the one-time browser sign-in, but only from an
+    interactive terminal: unattended, a missing token is an auth error so the
+    run fails with a clear alert instead of waiting on a browser.
+    """
+    if settings.google_token:
+        creds = Credentials.from_authorized_user_info(settings.google_token)
+        return gspread.authorize(creds)
+    interactive = sys.stdin is not None and sys.stdin.isatty()
+    if not interactive and not DEFAULT_AUTHORIZED_USER_FILENAME.exists():
+        raise DefaultCredentialsError("no GSPREAD_TOKEN_JSON and no cached token file")
     return gspread.oauth()
 
 

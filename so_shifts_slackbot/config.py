@@ -67,6 +67,30 @@ def parse_sheet_ids(raw: str) -> dict[int, str]:
     return result
 
 
+# Fields an OAuth "authorized user" token must have to be refreshed.
+_GOOGLE_TOKEN_FIELDS = ("client_id", "client_secret", "refresh_token")
+
+
+def parse_google_token(raw: str) -> dict[str, object]:
+    """Parse ``GSPREAD_TOKEN_JSON`` — the contents of gspread's ``authorized_user.json``.
+
+    Raises ``ValueError`` with a readable message on malformed input. The
+    message never includes the token itself, since it may be posted to Slack.
+    """
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"GSPREAD_TOKEN_JSON is not valid JSON (line {exc.lineno}, column {exc.colno})."
+        ) from None
+    if not isinstance(parsed, dict):
+        raise ValueError("GSPREAD_TOKEN_JSON must be a JSON object (authorized_user.json).")
+    missing = [f for f in _GOOGLE_TOKEN_FIELDS if not parsed.get(f)]
+    if missing:
+        raise ValueError(f"GSPREAD_TOKEN_JSON is missing {', '.join(missing)}.")
+    return parsed
+
+
 @dataclass
 class Settings:
     # One Unified Summit Shifts Schedule spreadsheet per year: {year: sheet id}.
@@ -85,6 +109,11 @@ class Settings:
     sheet_lookahead_days: int = 30
 
     slack_bot_token: str = ""
+
+    # Google OAuth user token (the contents of authorized_user.json), from
+    # GSPREAD_TOKEN_JSON. Used by containers and CI, where there is no browser
+    # and no token file. Empty → fall back to ~/.config/gspread/.
+    google_token: dict[str, object] = field(default_factory=dict, repr=False)
 
     summary_tab_name: str = "Summary"
     os_tab_name: str = "OS"
@@ -133,6 +162,9 @@ class Settings:
                     f"SHEET_LOOKAHEAD_DAYS must be a whole number of days, got {raw_lookahead!r}."
                 ) from None
         s.slack_bot_token = os.environ.get("SLACK_BOT_TOKEN", "")
+        raw_google_token = os.environ.get("GSPREAD_TOKEN_JSON", "").strip()
+        if raw_google_token:
+            s.google_token = parse_google_token(raw_google_token)
         overrides = {
             "summit-sup-sci": os.environ.get("SLACK_GROUP_SUPSCI", ""),
             "os-day-shift":   os.environ.get("SLACK_GROUP_DAY", ""),
