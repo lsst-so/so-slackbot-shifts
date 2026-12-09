@@ -161,7 +161,7 @@ def _serial(d: date) -> str:
 
 def _fake_open(monkeypatch, summary_grid):
     from so_shifts_slackbot.io import sheets
-    grids = {"Summary": summary_grid, "OS": [], "SupSci": []}
+    grids = {"Summary": summary_grid, "OS": [], "SupSci": [], "Tailgate": []}
     monkeypatch.setattr(sheets, "fetch_grid", lambda ws: grids[ws.title])
     client = MagicMock()
     client.open_by_key.return_value.worksheet.side_effect = lambda name: MagicMock(title=name)
@@ -173,6 +173,16 @@ def test_fetch_summary_raises_when_date_not_in_sheet(monkeypatch):
     client = _fake_open(monkeypatch, summary)
     with pytest.raises(SheetReadError, match="2027-01-05 is not in the date row"):
         fetch_summary(_settings(), client=client, target_date=date(2027, 1, 5))
+
+
+def test_fetch_summary_reads_each_roster_tab_once(monkeypatch):
+    d = date(2027, 1, 5)
+    summary = [[""] * 4 for _ in range(16)]
+    summary[1][3] = _serial(d)
+    client = _fake_open(monkeypatch, summary)
+    fetch_summary(_settings(), client=client, target_date=d)
+    opened = [c.args[0] for c in client.open_by_key.return_value.worksheet.call_args_list]
+    assert opened == ["Summary", "Tailgate", "OS", "SupSci"]
 
 
 def test_fetch_summary_returns_sheet_warnings(monkeypatch):

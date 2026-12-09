@@ -8,6 +8,7 @@ It is also the aggregation view used by humans to check daily coverage across al
 - SupSci tab layout → `so-shifts-supsci` repo, `docs/sheet-integration.md`
 - OS roster (names/initials) → `OS` tab in the same spreadsheet (described below)
 - SupSci roster (names/initials) → `SupSci` tab in the same spreadsheet
+- Morning tailgate roster (names/initials) → `Tailgate` tab in the same spreadsheet
 
 ---
 
@@ -48,8 +49,20 @@ then convert via the Google Sheets origin (`1899-12-30 + serial days`).
 Rows 4, 7, 12, and 15 are **visual dividers** — ignore them programmatically.
 All data rows are **single rows** (no vertical merging in the Summary tab).
 A cell holding **`-`** means no one is assigned to that role on that date.
+A cell holding **`X`** (or `x`) means there is no meeting or shift that day (e.g. no morning
+tailgate on a holiday); the bot treats it like `-`.
 A cell holding **`!`** means multiple people are assigned to a single-person role — this is
 a data error in the sheet and should be flagged by any tool reading it, never silently processed.
+
+### Morning tailgate (`@morning-tailgate-shift`)
+
+| Row | Role | Cell content |
+| --- | --- | --- |
+| 5 | Summit Tailgate Attendance | Initials of the person on the morning tailgate rotation, `-` (weekends) or `X` (no meeting) |
+
+A single person per date is synced to `@morning-tailgate-shift`, resolved through the
+`Tailgate` roster. On `-` / `X` days the group is left unchanged (Slack does not allow an
+empty group), so it keeps the last person until the next meeting day.
 
 ### OS Night Shift (`@os-night-shift`)
 
@@ -90,7 +103,7 @@ A single person per date is synced to `@summit-sup-sci`.
 ## Roster lookups (initials → full name → Slack user)
 
 Cells in the data rows hold **initials**, not full names. The bot resolves initials
-to full names using two roster tabs, then matches full names to Slack users.
+to full names using a roster tab per role, then matches full names to Slack users.
 
 ### OS roster — `OS` tab
 
@@ -125,12 +138,25 @@ no reordering needed.
 
 Used for: row 16 in the Summary tab.
 
+### Morning tailgate roster — `Tailgate` tab
+
+| Column | Content | Starting row |
+| --- | --- | --- |
+| A | Full name | Row 5 |
+| B | Initials | Row 5 |
+
+Same two-rows-per-person pattern ("Avail" + "Shift" rows) as the other roster tabs. Row 4
+("Covered by:") repeats the Summary tab's row 5; the bot reads the Summary tab.
+
+Used for: row 5 in the Summary tab.
+
 ### Cell value summary
 
 | Value | Meaning |
 | --- | --- |
 | Initials (e.g. `BQ`) | Person assigned to this role on this date |
 | `-` | No one assigned — intentionally empty |
+| `X` / `x` | No meeting or shift that day — treated like `-` |
 | `!` | Data error — multiple people assigned to a single-person role; flag and skip |
 
 Each role cell holds **exactly one person's initials** (or `-` or `!`). There is no

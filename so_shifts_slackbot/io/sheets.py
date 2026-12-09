@@ -66,7 +66,9 @@ def describe_read_error(exc: BaseException, year: int) -> str:
     if isinstance(exc, APIError):
         return f"Google Sheets API error reading {where}: {exc}"
     return f"Could not read {where}: {type(exc).__name__}: {exc}"
-_EMPTY = {"-", ""}
+# Nobody on shift: "-" or blank. "X" marks a day with no meeting/shift (e.g.
+# no morning tailgate on a holiday). The group keeps its last members.
+_EMPTY = {"-", "", "x", "X"}
 _ERROR = {"!"}
 
 
@@ -157,12 +159,14 @@ def parse_date_row(
 
 def parse_summary_grid(
     summary: list[list[str]],
-    os_roster: dict[str, str],
-    supsci_roster: dict[str, str],
+    rosters: dict[str, dict[str, str]],
     target_date: date,
     layout: SummaryLayout,
 ) -> tuple[list[ShiftAssignment], list[str]]:
     """Extract shift assignments for ``target_date`` from the raw Summary grid.
+
+    ``rosters`` maps each Slack group handle to the ``{initials: full name}``
+    roster used to resolve its role rows.
 
     Returns ``(assignments, warnings)``. Warnings are non-fatal issues such as
     unknown initials or data errors (``!``) in the sheet. The caller decides
@@ -196,8 +200,7 @@ def parse_summary_grid(
             )
             continue
 
-        roster = supsci_roster if group_handle == "summit-sup-sci" else os_roster
-        full_name = roster.get(cell)
+        full_name = rosters.get(group_handle, {}).get(cell)
         if full_name is None:
             warnings.append(
                 f"unknown initials '{cell}' on {target_date}, row {row_idx + 1} ({role_label}): "
@@ -223,13 +226,20 @@ def authorize(settings: Settings) -> gspread.Client:
     return gspread.oauth()
 
 
+def _roster_tabs(settings: Settings) -> list[str]:
+    """Roster tabs needed for the Summary role rows, in first-use order."""
+    handles = [handle for _, handle in settings.summary_layout.role_rows.values()]
+    tabs = [settings.roster_tab_by_group[h] for h in handles if h in settings.roster_tab_by_group]
+    return list(dict.fromkeys(tabs))
+
+
 def fetch_summary(
     settings: Settings,
     *,
     client: gspread.Client | None = None,
     target_date: date | None = None,
 ) -> tuple[list[ShiftAssignment], list[str]]:
-    """Read the Summary, OS, and SupSci tabs for ``target_date``.
+    """Read the Summary tab and the roster tabs (OS, SupSci, Tailgate) for ``target_date``.
 
     Returns ``(assignments, warnings)``. Warnings are non-fatal sheet issues
     (unknown initials, ``!`` cells) that the caller should surface in Slack.
@@ -247,8 +257,9 @@ def fetch_summary(
         client = client or authorize(settings)
         spreadsheet = client.open_by_key(sheet_id)
         summary_grid = fetch_grid(spreadsheet.worksheet(settings.summary_tab_name))
-        os_grid = fetch_grid(spreadsheet.worksheet(settings.os_tab_name))
-        supsci_grid = fetch_grid(spreadsheet.worksheet(settings.supsci_tab_name))
+        roster_grids = {
+            tab: fetch_grid(spreadsheet.worksheet(tab)) for tab in _roster_tabs(settings)
+        }
     except (GSpreadException, PermissionError, GoogleAuthError) as exc:
         raise SheetReadError(describe_read_error(exc, target_date.year)) from exc
 
@@ -261,12 +272,15 @@ def fetch_summary(
             f"added, removed, or is the date row empty?"
         )
 
-    os_roster = parse_roster(os_grid, settings.os_roster_layout)
-    supsci_roster = parse_roster(supsci_grid, settings.supsci_roster_layout)
+    roster_by_tab = {
+        tab: parse_roster(grid, settings.roster_layouts[tab]) for tab, grid in roster_grids.items()
+    }
+    rosters = {
+        handle: roster_by_tab[tab] for handle, tab in settings.roster_tab_by_group.items()
+        if tab in roster_by_tab
+    }
 
-    assignments, warnings = parse_summary_grid(
-        summary_grid, os_roster, supsci_roster, target_date, layout
-    )
+    assignments, warnings = parse_summary_grid(summary_grid, rosters, target_date, layout)
     for w in warnings:
         logger.warning(w)
 

@@ -21,6 +21,7 @@ class SummaryLayout:
 
     # {0-based row index: (human role label, slack group handle)}
     role_rows: dict[int, tuple[str, str]] = field(default_factory=lambda: {
+        4:  ("Morning Tailgate",         "morning-tailgate-shift"),  # Summit Tailgate Attendance
         7:  ("OS Night Shift Manager",   "os-night-shift"),
         8:  ("OS Late Shift",            "os-night-shift"),
         9:  ("OS Day Shift Manager",     "os-day-shift"),
@@ -87,17 +88,18 @@ class Settings:
     slack_bot_token: str = ""
 
     summary_tab_name: str = "Summary"
-    os_tab_name: str = "OS"
-    supsci_tab_name: str = "SupSci"
 
     summary_layout: SummaryLayout = field(default_factory=SummaryLayout)
 
     # Slack user groups whose members are eligible to be on shift.
     # Used to scope user lookup to a small pool instead of the whole workspace.
-    user_pool_groups: tuple[str, ...] = ("summit-sci", "os-team")
+    user_pool_groups: tuple[str, ...] = (
+        "summit-sci", "os-team", "rso-morning-tailgate-rotation",
+    )
 
     # Optional handle remapping: {canonical_handle: actual_handle}.
-    # Set via SLACK_GROUP_SUPSCI / SLACK_GROUP_DAY / SLACK_GROUP_NIGHT in .env.
+    # Set via SLACK_GROUP_SUPSCI / SLACK_GROUP_DAY / SLACK_GROUP_NIGHT /
+    # SLACK_GROUP_TAILGATE in .env.
     # Useful for pointing at test groups without touching defaults.
     slack_group_overrides: dict[str, str] = field(default_factory=dict)
 
@@ -111,11 +113,21 @@ class Settings:
     # Never hard-code names here — keep them in .env (gitignored).
     name_aliases: dict[str, str] = field(default_factory=dict)
 
-    # OS roster: names A12:A, initials B12:B → start_row=11 (0-based)
-    os_roster_layout: RosterLayout = field(default_factory=lambda: RosterLayout(start_row=11))
+    # Tab holding the name ↔ initials roster for each Slack group's role rows.
+    roster_tab_by_group: dict[str, str] = field(default_factory=lambda: {
+        "os-night-shift":         "OS",
+        "os-day-shift":           "OS",
+        "summit-sup-sci":         "SupSci",
+        "morning-tailgate-shift": "Tailgate",
+    })
 
-    # SupSci roster: names A7:A, initials B7:B → start_row=6 (0-based)
-    supsci_roster_layout: RosterLayout = field(default_factory=lambda: RosterLayout(start_row=6))
+    # Roster position in each tab (0-based start rows):
+    # OS names A12:A, SupSci A7:A, Tailgate A5:A; initials in column B.
+    roster_layouts: dict[str, RosterLayout] = field(default_factory=lambda: {
+        "OS":       RosterLayout(start_row=11),
+        "SupSci":   RosterLayout(start_row=6),
+        "Tailgate": RosterLayout(start_row=4),
+    })
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -137,6 +149,7 @@ class Settings:
             "summit-sup-sci": os.environ.get("SLACK_GROUP_SUPSCI", ""),
             "os-day-shift":   os.environ.get("SLACK_GROUP_DAY", ""),
             "os-night-shift": os.environ.get("SLACK_GROUP_NIGHT", ""),
+            "morning-tailgate-shift": os.environ.get("SLACK_GROUP_TAILGATE", ""),
         }
         s.slack_group_overrides = {k: v for k, v in overrides.items() if v}
         s.slack_status_channel = os.environ.get("SLACK_STATUS_CHANNEL", "")
