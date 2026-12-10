@@ -4,9 +4,13 @@ on:
   schedule:
     - cron: '0 10 * * *'  # 10:00 UTC — ~06:00 Chile time (see docs/github-actions.md)
   workflow_dispatch:        # manual trigger from the Actions tab
+  issues:
+    types: [opened]         # Slack Workflow Builder trigger (see docs/workflow-builder-setup.md)
 
 jobs:
   sync:
+    # For issue-triggered runs: only fire on the sentinel issue title.
+    if: github.event_name != 'issues' || contains(github.event.issue.title, 'refresh-shift-tags')
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -36,3 +40,9 @@ jobs:
           SLACK_GROUP_DAY: ${{ vars.SLACK_GROUP_DAY }}
           SLACK_GROUP_NIGHT: ${{ vars.SLACK_GROUP_NIGHT }}
         run: uv run shifts-slackbot
+
+      - name: Close trigger issue
+        if: github.event_name == 'issues'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue close ${{ github.event.issue.number }} --comment "Sync complete."
