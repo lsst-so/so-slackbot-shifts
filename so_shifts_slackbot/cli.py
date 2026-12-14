@@ -2,9 +2,14 @@
 
 Usage:
     shifts-slackbot [--date YYYY-MM-DD] [--dry-run] [--sheet-only]
+    shifts-slackbot --next-tailgate [--date YYYY-MM-DD] [--no-reminder] [--dry-run] [--sheet-only]
 
 Reads the Summary tab of the Unified Shift Schedule for the given date
 (default: today) and updates the configured Slack user groups.
+
+With --next-tailgate it only moves @morning-tailgate-shift to the person on
+the next morning tailgate after the date, and, if that meeting is the next
+day, posts a reminder in TAILGATE_REMINDER_CHANNEL that mentions the group.
 
 Required environment variables:
     SHIFT_SHEET_IDS   — JSON map of year → Google Sheets spreadsheet id,
@@ -19,13 +24,20 @@ import logging
 import os
 import sys
 import traceback
-from datetime import date
+from datetime import date, timedelta
 
 from dotenv import load_dotenv
 
-from so_shifts_slackbot.config import Settings, SheetNotConfiguredError
-from so_shifts_slackbot.io.sheets import SheetReadError, fetch_summary
-from so_shifts_slackbot.io.slack import make_client, post_failure, post_result, sync
+from so_shifts_slackbot.config import TAILGATE_GROUP, Settings, SheetNotConfiguredError
+from so_shifts_slackbot.io.sheets import SheetReadError, fetch_next_tailgate, fetch_summary
+from so_shifts_slackbot.io.slack import (
+    make_client,
+    post_failure,
+    post_result,
+    post_tailgate_reminder,
+    sync,
+    tailgate_reminder_text,
+)
 from so_shifts_slackbot.models import SyncResult
 
 
@@ -48,6 +60,19 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--sheet-only",
         action="store_true",
         help="Read and print sheet assignments only — skip all Slack API calls.",
+    )
+    p.add_argument(
+        "--next-tailgate",
+        action="store_true",
+        help=(
+            f"Only move @{TAILGATE_GROUP} to the person on the next morning tailgate "
+            f"after --date, and post the reminder if that meeting is the next day."
+        ),
+    )
+    p.add_argument(
+        "--no-reminder",
+        action="store_true",
+        help="With --next-tailgate: move the group but never post the reminder.",
     )
     p.add_argument(
         "-v", "--verbose",
@@ -97,8 +122,9 @@ def main(argv: list[str] | None = None) -> None:
         else ""
     )
 
+    run = _run_next_tailgate if args.next_tailgate else _run
     try:
-        _run(args, settings, effective_date, alert_channel)
+        run(args, settings, effective_date, alert_channel)
     except Exception as exc:  # last resort: anything we did not plan for
         traceback.print_exc()
         message = _scrub(f"Shift sync crashed: {type(exc).__name__}: {exc}", settings)
@@ -208,6 +234,99 @@ def _run(
 
     if result.errors:
         sys.exit(1)
+
+
+def _run_next_tailgate(
+    args: argparse.Namespace,
+    settings: Settings,
+    today: date,
+    alert_channel: str,
+) -> None:
+    """Move the tailgate group to the next meeting's person; remind the day before."""
+    print(f"Looking for the next morning tailgate after {today} …")
+    try:
+        meeting, assignment, warnings = fetch_next_tailgate(settings, after=today)
+    except (SheetNotConfiguredError, SheetReadError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        if alert_channel:
+            post_failure(make_client(settings), alert_channel, today, str(exc))
+        sys.exit(1)
+
+    tomorrow = today + timedelta(days=1)
+    if meeting is None:
+        warnings.append(
+            f"No morning tailgate found in the {settings.tailgate_lookahead_days} days "
+            f"after {today}; @{TAILGATE_GROUP} left as it is."
+        )
+    elif assignment is None and meeting == tomorrow:
+        warnings.append(f"No tailgate reminder posted for {meeting}: see the warning above.")
+    for w in warnings:
+        print(f"warning: {w}")
+
+    if assignment is None:
+        if warnings and alert_channel:
+            post_result(
+                make_client(settings), alert_channel,
+                SyncResult(date=meeting or today, skipped=warnings),
+            )
+        sys.exit(0)
+
+    print(f"Next morning tailgate: {meeting} — {', '.join(assignment.assignees)}")
+    remind = meeting == tomorrow and not args.no_reminder
+    if args.sheet_only:
+        print("Reminder: " + ("would be posted" if remind else "not due"))
+        return
+
+    result = sync(settings, [assignment], dry_run=args.dry_run)
+    result.date = meeting
+    sync_warnings = list(result.skipped)
+    result.skipped = warnings + sync_warnings
+
+    for u in result.updates:
+        tag = "[dry-run] " if args.dry_run else ""
+        print(f"  {tag}@{u.group_handle} → {', '.join(u.display_names)}")
+    for w in sync_warnings:
+        print(f"warning: {w}")
+    for e in result.errors:
+        print(f"error: {e}", file=sys.stderr)
+
+    if remind:
+        _remind(args, settings, result, meeting)
+
+    if alert_channel:
+        post_result(make_client(settings), alert_channel, result)
+
+    if result.errors:
+        sys.exit(1)
+
+
+def _remind(
+    args: argparse.Namespace,
+    settings: Settings,
+    result: SyncResult,
+    meeting: date,
+) -> None:
+    """Post the reminder the day before the meeting, if the group was updated."""
+    channel = settings.tailgate_reminder_channel
+    if not channel:
+        print("TAILGATE_REMINDER_CHANNEL is not set: no reminder posted.")
+        return
+    if result.errors or not result.updates:
+        # The group still holds the previous person: mentioning it would
+        # remind the wrong one.
+        result.skipped.append(
+            f"No tailgate reminder posted for {meeting}: @{TAILGATE_GROUP} was not updated."
+        )
+        return
+    group_id = result.updates[0].group_id
+    if args.dry_run:
+        print(f"[dry-run] reminder in {channel}: {tailgate_reminder_text(group_id, meeting)}")
+        return
+    error = post_tailgate_reminder(make_client(settings), channel, group_id, meeting)
+    if error:
+        result.errors.append(error)
+    else:
+        result.notes.append(f":bell: Reminder posted in {channel}")
 
 
 if __name__ == "__main__":

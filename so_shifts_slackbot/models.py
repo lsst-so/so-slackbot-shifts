@@ -35,3 +35,4 @@ class SyncResult:
     updates: list[GroupUpdate] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)   # warnings (group not found, etc.)
     errors: list[str] = field(default_factory=list)    # API errors
+    notes: list[str] = field(default_factory=list)     # other things done (e.g. a reminder)

@@ -11,6 +11,10 @@ import os
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
+# Slack group for the morning tailgate rotation. Besides the daily sync, it is
+# moved ahead to the next meeting day's person every afternoon (RSO-1247).
+TAILGATE_GROUP = "morning-tailgate-shift"
+
 
 @dataclass
 class SummaryLayout:
@@ -21,7 +25,7 @@ class SummaryLayout:
 
     # {0-based row index: (human role label, slack group handle)}
     role_rows: dict[int, tuple[str, str]] = field(default_factory=lambda: {
-        4:  ("Morning Tailgate",         "morning-tailgate-shift"),  # Summit Tailgate Attendance
+        4:  ("Morning Tailgate",         TAILGATE_GROUP),  # Summit Tailgate Attendance
         7:  ("OS Night Shift Manager",   "os-night-shift"),
         8:  ("OS Late Shift",            "os-night-shift"),
         9:  ("OS Day Shift Manager",     "os-day-shift"),
@@ -136,6 +140,15 @@ class Settings:
     # Leave empty to skip posting.
     slack_status_channel: str = ""
 
+    # Channel for the morning tailgate reminder, posted the day before each
+    # meeting (e.g. "#rso-tailgate-coordination"). Set via
+    # TAILGATE_REMINDER_CHANNEL; empty → the tag still moves, no reminder.
+    tailgate_reminder_channel: str = ""
+
+    # How far ahead to look for the next morning tailgate (covers the
+    # end-of-year break).
+    tailgate_lookahead_days: int = 31
+
     # Map sheet roster names → Slack display/real names when they differ.
     # Keys and values are compared case-insensitively. Load from NAME_ALIASES
     # env var as JSON, e.g. '{"Sheet Name": "Slack Name"}'.
@@ -147,7 +160,7 @@ class Settings:
         "os-night-shift":         "OS",
         "os-day-shift":           "OS",
         "summit-sup-sci":         "SupSci",
-        "morning-tailgate-shift": "Tailgate",
+        TAILGATE_GROUP:           "Tailgate",
     })
 
     # Roster position in each tab (0-based start rows):
@@ -181,10 +194,11 @@ class Settings:
             "summit-sup-sci": os.environ.get("SLACK_GROUP_SUPSCI", ""),
             "os-day-shift":   os.environ.get("SLACK_GROUP_DAY", ""),
             "os-night-shift": os.environ.get("SLACK_GROUP_NIGHT", ""),
-            "morning-tailgate-shift": os.environ.get("SLACK_GROUP_TAILGATE", ""),
+            TAILGATE_GROUP:   os.environ.get("SLACK_GROUP_TAILGATE", ""),
         }
         s.slack_group_overrides = {k: v for k, v in overrides.items() if v}
         s.slack_status_channel = os.environ.get("SLACK_STATUS_CHANNEL", "")
+        s.tailgate_reminder_channel = os.environ.get("TAILGATE_REMINDER_CHANNEL", "").strip()
         raw_aliases = os.environ.get("NAME_ALIASES", "")
         if raw_aliases:
             parsed = json.loads(raw_aliases)
@@ -225,6 +239,13 @@ class Settings:
             if year not in self.sheet_ids:
                 return year
         return None
+
+    def tailgate_row(self) -> int:
+        """0-based Summary row of the morning tailgate rotation."""
+        for row, (_, handle) in self.summary_layout.role_rows.items():
+            if handle == TAILGATE_GROUP:
+                return row
+        raise ValueError(f"No Summary row is mapped to @{TAILGATE_GROUP}.")
 
     def validate(self) -> None:
         if not self.sheet_ids and not self.sheet_id:
