@@ -43,7 +43,8 @@ def test_parse_sheet_ids_rejects_bad_input(raw):
 
 @pytest.fixture
 def env(monkeypatch):
-    for var in ("SHIFT_SHEET_IDS", "SHIFT_SHEET_ID", "SLACK_BOT_TOKEN"):
+    for var in ("SHIFT_SHEET_IDS", "SHIFT_SHEET_ID", "SLACK_BOT_TOKEN", "SLACK_GROUP_SUPSCI",
+                "SLACK_GROUP_DAY", "SLACK_GROUP_NIGHT", "SLACK_GROUP_TAILGATE"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
     return monkeypatch
@@ -99,3 +100,10 @@ def test_from_env_rejects_malformed_sheet_ids(env):
     env.setenv("SHIFT_SHEET_IDS", "{oops")
     with pytest.raises(ValueError, match="SHIFT_SHEET_IDS"):
         Settings.from_env()
+
+
+def test_tailgate_group_override_from_env(env):
+    env.setenv("SHIFT_SHEET_IDS", _IDS)
+    env.setenv("SLACK_GROUP_TAILGATE", "dev-morning-tailgate")
+    s = Settings.from_env()
+    assert s.slack_group_overrides == {"morning-tailgate-shift": "dev-morning-tailgate"}
