@@ -3,7 +3,8 @@
 The bot runs on the BTS as a long-running service: a Kubernetes
 **Deployment** with one pod, in the same Phalanx setup as
 `so-evening-tailgate`. The pod stays up and syncs the Slack groups every day at
-08:00 Chile time. It replaces the GitHub Actions daily sync
+08:00 Chile time, and moves the morning tailgate group ahead (with the
+day-before reminder) at 13:00. It replaces the GitHub Actions daily sync
 (`.github/workflows/daily-sync.yml`), which stays live until this is deployed.
 
 A CronJob was the first plan. A service that stays up is simpler to run on
@@ -31,11 +32,16 @@ the running pod. The image needs no volume and writes nothing to disk.
   `America/Santiago`). The time zone keeps it at 08:00 local time across
   Chile's DST changes. The date synced is the Chile date, not the container's
   UTC date.
+- **Morning tailgate** at `TAILGATE_TIME` (default 13:00, after the meeting):
+  `@morning-tailgate-shift` moves to the person on the next meeting day, and
+  a reminder is posted in `TAILGATE_REMINDER_CHANNEL` when that meeting is
+  tomorrow. See the README's "Morning tailgate" section.
 - **Sync at start-up** (`SYNC_ON_START`, default on). A pod that restarts or is
   upgraded after 08:00 updates the groups straight away instead of leaving them
   stale until the next morning. Syncing twice in one day is harmless: it sets
   the same members. Each start-up therefore posts one extra summary to the
-  status channel, which also confirms that a deployment works.
+  status channel, which also confirms that a deployment works. After 13:00
+  the start-up run also moves the tailgate group ahead, without a reminder.
 - **Each sync is a child process** (`python -m so_shifts_slackbot.cli`) that
   exits when it is done. A sync that runs longer than `SYNC_TIMEOUT_SECONDS`
   (default 600, the same 10-minute cap as the Actions workflow) is stopped and
@@ -90,7 +96,9 @@ The service reads its environment once, at start-up. After changing a secret
 | Variable | Value |
 |---|---|
 | `SLACK_STATUS_CHANNEL` | The bot's status channel (run summary + failure alerts) |
+| `TAILGATE_REMINDER_CHANNEL` | `#rso-tailgate-coordination` (invite the bot to it). Empty: no reminder |
 | `SYNC_TIME` | Optional, default `08:00` (24 h, local time) |
+| `TAILGATE_TIME` | Optional, default `13:00` (24 h, local time) |
 | `SYNC_TIMEZONE` | Optional, default `America/Santiago` |
 | `SYNC_ON_START` | Optional, default `true` |
 | `SYNC_TIMEOUT_SECONDS` | Optional, default `600` |
@@ -128,6 +136,8 @@ spec:
           env:
             - name: SLACK_STATUS_CHANNEL
               value: "<status channel>"
+            - name: TAILGATE_REMINDER_CHANNEL
+              value: "#rso-tailgate-coordination"
           resources:
             requests: {cpu: 10m, memory: 64Mi}
             limits: {memory: 256Mi}
@@ -146,8 +156,11 @@ memory?)" and keeps running.
 1. **Test run.** Deploy with `SLACK_GROUP_SUPSCI` / `SLACK_GROUP_DAY` /
    `SLACK_GROUP_NIGHT` / `SLACK_GROUP_TAILGATE` set to the test groups. The
    start-up sync runs at once: check the pod log and the summary in the status channel.
-2. **Go live.** Remove the four group overrides. The pod restarts and syncs
-   the real groups.
+   Point `TAILGATE_REMINDER_CHANNEL` at a test channel too, so the 13:00
+   reminder does not reach #rso-tailgate-coordination yet.
+2. **Go live.** Remove the four group overrides and set
+   `TAILGATE_REMINDER_CHANNEL` to `#rso-tailgate-coordination` (invite the bot
+   first). The pod restarts and syncs the real groups.
 3. **Retire the GitHub Actions daily sync** (`daily-sync.yml`) the same day.
    Until then both run, and the status channel gets two summaries a day.
 4. **A day later,** check the `Memory:` log lines and the pod's memory in

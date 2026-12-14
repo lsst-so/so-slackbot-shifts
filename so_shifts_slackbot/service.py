@@ -5,10 +5,18 @@ Deployment), not as a CronJob. This module is that pod's main process:
 
     shifts-slackbot-service [--dry-run] [-v]
 
-It waits until ``SYNC_TIME`` in ``SYNC_TIMEZONE`` (default 08:00
-America/Santiago), runs the sync for that local date, and waits for the next
-day. With ``SYNC_ON_START`` (default on) it also syncs once at start-up, so a
-pod restarted after 08:00 does not leave the groups stale until tomorrow.
+It runs two jobs a day, at local times in ``SYNC_TIMEZONE`` (default
+America/Santiago):
+
+- ``SYNC_TIME`` (default 08:00): the daily sync of every group for that date.
+- ``TAILGATE_TIME`` (default 13:00, after the morning tailgate): move
+  @morning-tailgate-shift to the person on the next meeting day, and post the
+  reminder when that meeting is tomorrow (``cli --next-tailgate``).
+
+With ``SYNC_ON_START`` (default on) it also syncs once at start-up, so a pod
+restarted after 08:00 does not leave the groups stale until tomorrow. After
+``TAILGATE_TIME`` the start-up run also moves the tailgate group ahead again,
+without a reminder: a restart must not post it twice.
 
 Memory
 ------
@@ -57,19 +65,16 @@ class ServiceSettings:
     tz: ZoneInfo
     sync_on_start: bool
     timeout_seconds: float
+    tailgate_time: time = time(13, 0)
 
     @classmethod
     def from_env(cls) -> ServiceSettings:
-        """Read SYNC_TIME, SYNC_TIMEZONE, SYNC_ON_START and SYNC_TIMEOUT_SECONDS.
+        """Read SYNC_TIME, TAILGATE_TIME, SYNC_TIMEZONE, SYNC_ON_START and SYNC_TIMEOUT_SECONDS.
 
         Raises ValueError with a readable message for a bad value.
         """
-        raw_time = os.environ.get("SYNC_TIME", "08:00").strip()
-        try:
-            hour, minute = (int(part) for part in raw_time.split(":"))
-            sync_time = time(hour, minute)
-        except ValueError:
-            raise ValueError(f"SYNC_TIME must be HH:MM (24 h), got {raw_time!r}") from None
+        sync_time = _parse_time("SYNC_TIME", "08:00")
+        tailgate_time = _parse_time("TAILGATE_TIME", "13:00")
 
         raw_tz = os.environ.get("SYNC_TIMEZONE", "America/Santiago").strip()
         try:
@@ -94,7 +99,17 @@ class ServiceSettings:
             tz=tz,
             sync_on_start=raw_start in _TRUE,
             timeout_seconds=timeout,
+            tailgate_time=tailgate_time,
         )
+
+
+def _parse_time(var: str, default: str) -> time:
+    raw = os.environ.get(var, default).strip()
+    try:
+        hour, minute = (int(part) for part in raw.split(":"))
+        return time(hour, minute)
+    except ValueError:
+        raise ValueError(f"{var} must be HH:MM (24 h), got {raw!r}") from None
 
 
 def next_run(now: datetime, at: time, tz: ZoneInfo) -> datetime:
@@ -110,6 +125,11 @@ def next_run(now: datetime, at: time, tz: ZoneInfo) -> datetime:
         if candidate.astimezone(UTC) > now_utc:
             return candidate
         day += timedelta(days=1)
+
+
+def _now() -> datetime:
+    """The current time (aware, UTC). A function so tests can set the clock."""
+    return datetime.now(UTC)
 
 
 def local_today(tz: ZoneInfo, now: datetime | None = None) -> date:
@@ -141,8 +161,14 @@ def _peak_kib(ru_maxrss: int) -> float:
     return ru_maxrss / 1024 if sys.platform == "darwin" else float(ru_maxrss)
 
 
-def sync_command(day: date, *, dry_run: bool = False, verbose: bool = False) -> list[str]:
-    cmd = [sys.executable, "-m", "so_shifts_slackbot.cli", "--date", day.isoformat()]
+def sync_command(
+    day: date,
+    *,
+    dry_run: bool = False,
+    verbose: bool = False,
+    extra: tuple[str, ...] = (),
+) -> list[str]:
+    cmd = [sys.executable, "-m", "so_shifts_slackbot.cli", "--date", day.isoformat(), *extra]
     if dry_run:
         cmd.append("--dry-run")
     if verbose:
@@ -157,6 +183,8 @@ def run_sync(
     dry_run: bool = False,
     verbose: bool = False,
     stopping: threading.Event | None = None,
+    extra: tuple[str, ...] = (),
+    label: str = "Shift sync",
 ) -> int | None:
     """Run one sync in a child process. Returns its exit code, or None on timeout.
 
@@ -165,13 +193,13 @@ def run_sync(
     it was killed (e.g. out of memory), hung past the timeout, or could not
     start.
     """
-    cmd = sync_command(day, dry_run=dry_run, verbose=verbose)
-    logger.info("Starting sync for %s", day)
+    cmd = sync_command(day, dry_run=dry_run, verbose=verbose, extra=extra)
+    logger.info("Starting %s for %s", label.lower(), day)
     try:
         completed = subprocess.run(cmd, timeout=timeout_seconds, check=False)
     except subprocess.TimeoutExpired:
         message = (
-            f"Shift sync timed out after {timeout_seconds:.0f} s and was stopped; "
+            f"{label} timed out after {timeout_seconds:.0f} s and was stopped; "
             f"the Slack groups may be only partly updated."
         )
         logger.error(message)
@@ -179,7 +207,7 @@ def run_sync(
             _alert(day, message)
         return None
     except OSError as exc:
-        message = f"Shift sync could not start: {type(exc).__name__}: {exc}"
+        message = f"{label} could not start: {type(exc).__name__}: {exc}"
         logger.error(message)
         if not dry_run:
             _alert(day, message)
@@ -192,7 +220,7 @@ def run_sync(
         except ValueError:
             name = str(-code)
         message = (
-            f"Shift sync was killed by {name}"
+            f"{label} was killed by {name}"
             + (" (out of memory?)" if -code == signal.SIGKILL else "")
             + "; the Slack groups may be only partly updated."
         )
@@ -200,9 +228,9 @@ def run_sync(
         if not dry_run:
             _alert(day, message)
     elif code != 0:
-        logger.warning("Sync for %s exited with code %d (it posts its own alert)", day, code)
+        logger.warning("%s for %s exited with code %d (it posts its own alert)", label, day, code)
     else:
-        logger.info("Sync for %s finished", day)
+        logger.info("%s for %s finished", label, day)
     logger.info("Memory: %s", memory_report())
     return code
 
@@ -242,15 +270,36 @@ def serve(
             stopping=stop,
         )
 
-    if settings.sync_on_start:
-        sync(local_today(settings.tz))
+    def tailgate(day: date, *, remind: bool = True) -> None:
+        run_sync(
+            day,
+            timeout_seconds=settings.timeout_seconds,
+            dry_run=dry_run,
+            verbose=verbose,
+            stopping=stop,
+            extra=("--next-tailgate",) if remind else ("--next-tailgate", "--no-reminder"),
+            label="Tailgate update",
+        )
 
+    if settings.sync_on_start:
+        now = _now().astimezone(settings.tz)
+        sync(now.date())
+        # The daily sync just put today's tailgate person back in the group;
+        # after TAILGATE_TIME the group should already hold the next one.
+        if now.time() >= settings.tailgate_time and not stop.is_set():
+            tailgate(now.date(), remind=False)
+
+    jobs = [(settings.sync_time, sync), (settings.tailgate_time, tailgate)]
     while not stop.is_set():
-        target = next_run(datetime.now(UTC), settings.sync_time, settings.tz)
-        logger.info("Next sync at %s", target.isoformat(timespec="minutes"))
+        now = _now()
+        runs = [(next_run(now, at, settings.tz), job) for at, job in jobs]
+        target = min(when for when, _ in runs)
+        logger.info("Next run at %s", target.isoformat(timespec="minutes"))
         if not wait_until(target, stop):
             break
-        sync(target.date())
+        for when, job in runs:
+            if when == target and not stop.is_set():
+                job(target.date())
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -258,7 +307,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         prog="shifts-slackbot-service",
         description=(
             "Stay running and sync the shift Slack groups every day at SYNC_TIME "
-            "in SYNC_TIMEZONE (default 08:00 America/Santiago)."
+            "(default 08:00), and move the tailgate group ahead at TAILGATE_TIME "
+            "(default 13:00), in SYNC_TIMEZONE (default America/Santiago)."
         ),
     )
     p.add_argument(
@@ -296,8 +346,9 @@ def main(argv: list[str] | None = None) -> None:
     signal.signal(signal.SIGINT, _on_signal)
 
     logger.info(
-        "Shift sync service started: daily at %s %s%s%s",
+        "Shift sync service started: daily sync at %s, tailgate update at %s %s%s%s",
         settings.sync_time.strftime("%H:%M"),
+        settings.tailgate_time.strftime("%H:%M"),
         settings.tz.key,
         ", syncing now first" if settings.sync_on_start else "",
         " (dry run)" if args.dry_run else "",

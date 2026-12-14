@@ -121,9 +121,10 @@ fails with a "No Google token" alert instead of waiting for a browser.
 
 ## Morning tailgate
 
-`shifts-slackbot --next-tailgate --date <today>` is meant to run once a day
-at 13:00 Chile time, after the morning tailgate. Pass the Chile date: the
-default, `date.today()`, is the machine's date (UTC in CI and containers).
+Every day at 13:00 Chile time (`TAILGATE_TIME`), after the morning tailgate,
+the service runs `shifts-slackbot --next-tailgate --date <today>`. When
+running it by hand, pass the Chile date: the default, `date.today()`, is the
+machine's date (UTC in CI and containers).
 
 1. It finds the next meeting day after that date in the `Summary` tab's
    tailgate row. Days marked `-`, `x` or blank have no meeting (weekends,
@@ -141,7 +142,8 @@ mention the wrong person), and a warning goes to the status channel.
 
 The daily sync still sets the group to the day's person on meeting days, the
 same person the afternoon run set the day before, so a missed afternoon run is
-fixed before the meeting.
+fixed before the meeting. A service that starts after 13:00 moves the group
+ahead again but does not post the reminder, so a restart never posts it twice.
 
 The bot must be a member of the reminder channel (`/invite @<bot>`), or the
 reminder fails with `not_in_channel` and an alert is posted.
@@ -150,7 +152,9 @@ reminder fails with `not_in_channel` and an alert is posted.
 
 `shifts-slackbot` syncs once and exits. `shifts-slackbot-service` stays
 running and syncs every day at 08:00 Chile time (`SYNC_TIME`,
-`SYNC_TIMEZONE`), plus once at start-up. Each sync runs in a short-lived child
+`SYNC_TIMEZONE`), plus once at start-up. At 13:00 (`TAILGATE_TIME`) it moves
+the morning tailgate group ahead and posts the reminder (previous section).
+Each sync runs in a short-lived child
 process, so the service's memory does not grow over time.
 
 The service is deployed as a Kubernetes Deployment on the Base Test Stand from
