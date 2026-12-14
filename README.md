@@ -1,4 +1,4 @@
-# so-shifts-slackbot
+# so-slackbot-shifts
 
 Reads the Unified Shift Schedule spreadsheet (`Summary` tab) and updates Slack user groups
 with the current shift assignments:
@@ -43,6 +43,7 @@ shifts-slackbot --next-tailgate [--no-reminder] [--date YYYY-MM-DD] [--dry-run] 
 |---|---|---|
 | `SHIFT_SHEET_IDS` | Yes | JSON map of year → spreadsheet id, e.g. `{"2026": "<id>", "2027": "<id>"}`. See [Adding a new year](#adding-a-new-year) |
 | `SLACK_BOT_TOKEN` | Yes | Bot token (`xoxb-…`) |
+| `GSPREAD_TOKEN_JSON` | In a container | Contents of the Google `authorized_user.json`. Not needed on a workstation that has the cached token file. See [Google Sheets auth](#google-sheets-auth) |
 | `SLACK_STATUS_CHANNEL` | No | Channel to post run summary and failure alerts to (e.g. `#shifts-bot`) |
 | `TAILGATE_REMINDER_CHANNEL` | No | Channel for the morning tailgate reminder (`#rso-tailgate-coordination` in production). Empty: no reminder |
 | `SHEET_LOOKAHEAD_DAYS` | No | Days ahead to check that next year's spreadsheet is configured (default `30`, `0` disables) |
@@ -65,7 +66,8 @@ To add a year (e.g. 2028):
 
 1. Make sure the Google account behind the OAuth token can open the new file.
 2. Add an entry to `SHIFT_SHEET_IDS` — locally in `.env`, and in the
-   `SHIFT_SHEET_IDS` GitHub secret:
+   deployment's `SHIFT_SHEET_IDS` secret (BTS, and the GitHub secret while the
+   Actions workflow is still in use):
    `{"2026": "<id>", "2027": "<id>", "2028": "<new id>"}`.
 3. Check it: `uv run shifts-slackbot --sheet-only --date 2028-01-05`.
 
@@ -107,14 +109,22 @@ The bot token needs: `usergroups:read`, `usergroups:write`, `users:read`, `chat:
 
 ## Google Sheets auth
 
-OAuth token is cached at `~/.config/gspread/authorized_user.json`. If `so-shifts-supsci`
-has already been authorized on the same machine, no re-auth is needed.
+The bot uses a Google OAuth user token. On a workstation it is cached at
+`~/.config/gspread/authorized_user.json` after the one-time browser sign-in. If
+`so-shifts-supsci` has already been authorized on the same machine, no re-auth is
+needed.
+
+In a container there is no browser and no token file: set
+`GSPREAD_TOKEN_JSON` to the contents of `authorized_user.json`. It takes
+precedence over the file. A run with neither, outside an interactive terminal,
+fails with a "No Google token" alert instead of waiting for a browser.
 
 ## Morning tailgate
 
-`shifts-slackbot --next-tailgate --date <today>` is meant to run once a day
-at 13:00 Chile time, after the morning tailgate. Pass the Chile date: the
-default, `date.today()`, is the machine's date (UTC in CI and containers).
+Every day at 13:00 Chile time (`TAILGATE_TIME`), after the morning tailgate,
+the service runs `shifts-slackbot --next-tailgate --date <today>`. When
+running it by hand, pass the Chile date: the default, `date.today()`, is the
+machine's date (UTC in CI and containers).
 
 1. It finds the next meeting day after that date in the `Summary` tab's
    tailgate row. Days marked `-`, `x` or blank have no meeting (weekends,
@@ -132,15 +142,35 @@ mention the wrong person), and a warning goes to the status channel.
 
 The daily sync still sets the group to the day's person on meeting days, the
 same person the afternoon run set the day before, so a missed afternoon run is
-fixed before the meeting.
+fixed before the meeting. A service that starts after 13:00 moves the group
+ahead again but does not post the reminder, so a restart never posts it twice.
 
 The bot must be a member of the reminder channel (`/invite @<bot>`), or the
 reminder fails with `not_in_channel` and an alert is posted.
 
 ## Scheduling
 
-Run daily (e.g. 07:00 Chile time) via GitHub Actions or a local cron job:
+`shifts-slackbot` syncs once and exits. `shifts-slackbot-service` stays
+running and syncs every day at 08:00 Chile time (`SYNC_TIME`,
+`SYNC_TIMEZONE`), plus once at start-up. At 13:00 (`TAILGATE_TIME`) it moves
+the morning tailgate group ahead and posts the reminder (previous section).
+Each sync runs in a short-lived child
+process, so the service's memory does not grow over time.
+
+The service is deployed as a Kubernetes Deployment on the Base Test Stand from
+the image `ghcr.io/lsst-so/so-slackbot-shifts`: see
+[docs/deployment.md](docs/deployment.md). Until that is live, the GitHub Actions
+workflow runs it daily ([docs/github-actions.md](docs/github-actions.md)).
+
+To run the image locally:
 
 ```bash
-uv run shifts-slackbot
+docker build -t shifts-slackbot .
+docker run --rm --env-file .env \
+  -e GSPREAD_TOKEN_JSON="$(cat ~/.config/gspread/authorized_user.json)" \
+  shifts-slackbot shifts-slackbot --sheet-only
 ```
+
+Without a command the container starts the service.
+
+`.env` must be in Docker's format for this: one line per variable, no quotes.

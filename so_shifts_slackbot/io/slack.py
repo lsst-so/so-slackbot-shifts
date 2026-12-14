@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+import ssl
 from collections import defaultdict
 from datetime import date
 
@@ -29,8 +30,15 @@ def _index_name(name: str) -> str:
     return _PARENTHETICAL.sub("", name).strip().lower()
 
 
+# One SSL context for every WebClient in the process. Without it slack_sdk
+# builds a new one, reloading the CA bundle into OpenSSL memory, on every API
+# call; that was most of the memory growth of the evening-tailgate bot
+# (so-slackbot-evening-tailgate, RSO-1006).
+_SSL_CONTEXT = ssl.create_default_context()
+
+
 def make_client(settings: Settings) -> WebClient:
-    return WebClient(token=settings.slack_bot_token)
+    return WebClient(token=settings.slack_bot_token, ssl=_SSL_CONTEXT)
 
 
 def list_usergroups(client: WebClient) -> dict[str, str]:

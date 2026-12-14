@@ -43,8 +43,9 @@ def test_parse_sheet_ids_rejects_bad_input(raw):
 
 @pytest.fixture
 def env(monkeypatch):
-    for var in ("SHIFT_SHEET_IDS", "SHIFT_SHEET_ID", "SLACK_BOT_TOKEN", "SLACK_GROUP_SUPSCI",
-                "SLACK_GROUP_DAY", "SLACK_GROUP_NIGHT", "SLACK_GROUP_TAILGATE"):
+    for var in ("SHIFT_SHEET_IDS", "SHIFT_SHEET_ID", "SLACK_BOT_TOKEN", "GSPREAD_TOKEN_JSON",
+                "SLACK_GROUP_SUPSCI", "SLACK_GROUP_DAY", "SLACK_GROUP_NIGHT",
+                "SLACK_GROUP_TAILGATE"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
     return monkeypatch

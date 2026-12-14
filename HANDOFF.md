@@ -1,4 +1,4 @@
-# Handoff — so-shifts-slackbot
+# Handoff — so-slackbot-shifts
 
 Current branch: `minimum-valuable-product` → merged to `main`.
 

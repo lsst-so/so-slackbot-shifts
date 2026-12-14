@@ -101,7 +101,7 @@ def test_fetch_summary_wraps_missing_tab():
 @pytest.fixture
 def run_env(monkeypatch):
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
-    for var in ("SHIFT_SHEET_ID", "NAME_ALIASES", "SHEET_LOOKAHEAD_DAYS"):
+    for var in ("SHIFT_SHEET_ID", "NAME_ALIASES", "SHEET_LOOKAHEAD_DAYS", "GSPREAD_TOKEN_JSON"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("SHIFT_SHEET_IDS", '{"2026": "sheet-2026", "2027": "sheet-2027"}')
     monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")

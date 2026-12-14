@@ -1,7 +1,7 @@
 # Summary Tab Layout — Unified Shift Schedule Spreadsheet
 
 Layout reference for the **`Summary`** tab of the *Unified Summit Shifts Schedule* spreadsheet.
-This tab is the source of truth consumed by `so-shifts-slackbot` to update Slack user groups.
+This tab is the source of truth consumed by `so-slackbot-shifts` to update Slack user groups.
 It is also the aggregation view used by humans to check daily coverage across all roles.
 
 **Related documentation:**
