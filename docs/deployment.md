@@ -95,7 +95,7 @@ The service reads its environment once, at start-up. After changing a secret
 | `SYNC_ON_START` | Optional, default `true` |
 | `SYNC_TIMEOUT_SECONDS` | Optional, default `600` |
 | `SHEET_LOOKAHEAD_DAYS` | Optional, default `30` |
-| `SLACK_GROUP_SUPSCI`, `SLACK_GROUP_DAY`, `SLACK_GROUP_NIGHT` | Only for testing: point at test groups instead of the real ones |
+| `SLACK_GROUP_SUPSCI`, `SLACK_GROUP_DAY`, `SLACK_GROUP_NIGHT`, `SLACK_GROUP_TAILGATE` | Only for testing: point at test groups instead of the real ones |
 
 ## Example manifest
 
@@ -144,9 +144,9 @@ memory?)" and keeps running.
 ## Cut-over
 
 1. **Test run.** Deploy with `SLACK_GROUP_SUPSCI` / `SLACK_GROUP_DAY` /
-   `SLACK_GROUP_NIGHT` set to the test groups. The start-up sync runs at once:
-   check the pod log and the summary in the status channel.
-2. **Go live.** Remove the three group overrides. The pod restarts and syncs
+   `SLACK_GROUP_NIGHT` / `SLACK_GROUP_TAILGATE` set to the test groups. The
+   start-up sync runs at once: check the pod log and the summary in the status channel.
+2. **Go live.** Remove the four group overrides. The pod restarts and syncs
    the real groups.
 3. **Retire the GitHub Actions daily sync** (`daily-sync.yml`) the same day.
    Until then both run, and the status channel gets two summaries a day.
