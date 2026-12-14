@@ -28,7 +28,7 @@ from gspread.exceptions import (
 )
 from gspread.utils import ValueRenderOption
 
-from so_shifts_slackbot.config import RosterLayout, Settings, SummaryLayout
+from so_shifts_slackbot.config import TAILGATE_GROUP, RosterLayout, Settings, SummaryLayout
 from so_shifts_slackbot.models import ShiftAssignment
 
 logger = logging.getLogger(__name__)
@@ -218,8 +218,50 @@ def parse_summary_grid(
     return assignments, warnings
 
 
+def find_next_tailgate(
+    summary: list[list[str]],
+    roster: dict[str, str],
+    *,
+    after: date,
+    until: date,
+    layout: SummaryLayout,
+    row: int,
+) -> tuple[date | None, ShiftAssignment | None, list[str]]:
+    """Find the first morning tailgate after ``after``, up to ``until`` (inclusive).
+
+    A day with ``-``, blank or ``x`` in the tailgate row has no meeting
+    (weekends, holidays) and is skipped. Only dates of the grid's own year
+    should be passed in the range: the caller limits ``after``/``until``.
+
+    Returns ``(meeting_date, assignment, warnings)``. ``meeting_date`` is None
+    if there is no meeting in the range. ``assignment`` is None, with a
+    warning, if that day's cell cannot be resolved (``!``, unknown initials):
+    the search stops there rather than skipping to a later person.
+    """
+    single_row = SummaryLayout(
+        date_row=layout.date_row,
+        date_col_start=layout.date_col_start,
+        role_rows={row: layout.role_rows[row]},
+    )
+    days = sorted(
+        (d, col)
+        for col, d in parse_date_row(summary, layout.date_row, layout.date_col_start).items()
+        if after < d <= until
+    )
+    for day, col in days:
+        cells = summary[row] if row < len(summary) else []
+        cell = cells[col].strip() if col < len(cells) else ""
+        if cell in _EMPTY:
+            continue
+        assignments, warnings = parse_summary_grid(
+            summary, {TAILGATE_GROUP: roster}, day, single_row,
+        )
+        return day, (assignments[0] if assignments else None), warnings
+    return None, None, []
+
+
 # ---------------------------------------------------------------------------
-# Network entry point
+# Network entry points
 # ---------------------------------------------------------------------------
 
 def authorize(settings: Settings) -> gspread.Client:
@@ -231,6 +273,40 @@ def _roster_tabs(settings: Settings) -> list[str]:
     handles = [handle for _, handle in settings.summary_layout.role_rows.values()]
     tabs = [settings.roster_tab_by_group[h] for h in handles if h in settings.roster_tab_by_group]
     return list(dict.fromkeys(tabs))
+
+
+def _read_tabs(
+    settings: Settings,
+    client: gspread.Client | None,
+    year: int,
+    roster_tabs: list[str],
+) -> tuple[list[list[str]], dict[str, list[list[str]]]]:
+    """Read the Summary tab and ``roster_tabs`` of the ``year`` spreadsheet.
+
+    Raises ``SheetNotConfiguredError`` or ``SheetReadError`` (see fetch_summary).
+    """
+    sheet_id = settings.sheet_id_for(year)
+    logger.debug("Using the %d shifts spreadsheet (%s)", year, sheet_id)
+    try:
+        client = client or authorize(settings)
+        spreadsheet = client.open_by_key(sheet_id)
+        summary_grid = fetch_grid(spreadsheet.worksheet(settings.summary_tab_name))
+        roster_grids = {tab: fetch_grid(spreadsheet.worksheet(tab)) for tab in roster_tabs}
+    except (GSpreadException, PermissionError, GoogleAuthError) as exc:
+        raise SheetReadError(describe_read_error(exc, year)) from exc
+    return summary_grid, roster_grids
+
+
+def _check_date_row(settings: Settings, summary_grid: list[list[str]], day: date) -> None:
+    """Raise SheetReadError if ``day`` is not in the Summary date row (layout changed?)."""
+    layout = settings.summary_layout
+    dates_in_sheet = parse_date_row(summary_grid, layout.date_row, layout.date_col_start).values()
+    if day not in dates_in_sheet:
+        raise SheetReadError(
+            f"{day} is not in the date row (row {layout.date_row + 1}) of the "
+            f"Summary tab in the {day.year} shifts spreadsheet — were columns "
+            f"added, removed, or is the date row empty?"
+        )
 
 
 def fetch_summary(
@@ -251,26 +327,10 @@ def fetch_summary(
     ``target_date`` is not in the Summary tab's date row.
     """
     target_date = target_date or date.today()
-    sheet_id = settings.sheet_id_for(target_date.year)
-    logger.debug("Using the %d shifts spreadsheet (%s)", target_date.year, sheet_id)
-    try:
-        client = client or authorize(settings)
-        spreadsheet = client.open_by_key(sheet_id)
-        summary_grid = fetch_grid(spreadsheet.worksheet(settings.summary_tab_name))
-        roster_grids = {
-            tab: fetch_grid(spreadsheet.worksheet(tab)) for tab in _roster_tabs(settings)
-        }
-    except (GSpreadException, PermissionError, GoogleAuthError) as exc:
-        raise SheetReadError(describe_read_error(exc, target_date.year)) from exc
-
-    layout = settings.summary_layout
-    dates_in_sheet = parse_date_row(summary_grid, layout.date_row, layout.date_col_start).values()
-    if target_date not in dates_in_sheet:
-        raise SheetReadError(
-            f"{target_date} is not in the date row (row {layout.date_row + 1}) of the "
-            f"Summary tab in the {target_date.year} shifts spreadsheet — were columns "
-            f"added, removed, or is the date row empty?"
-        )
+    summary_grid, roster_grids = _read_tabs(
+        settings, client, target_date.year, _roster_tabs(settings),
+    )
+    _check_date_row(settings, summary_grid, target_date)
 
     roster_by_tab = {
         tab: parse_roster(grid, settings.roster_layouts[tab]) for tab, grid in roster_grids.items()
@@ -280,8 +340,57 @@ def fetch_summary(
         if tab in roster_by_tab
     }
 
-    assignments, warnings = parse_summary_grid(summary_grid, rosters, target_date, layout)
+    assignments, warnings = parse_summary_grid(
+        summary_grid, rosters, target_date, settings.summary_layout,
+    )
     for w in warnings:
         logger.warning(w)
 
     return assignments, warnings
+
+
+def fetch_next_tailgate(
+    settings: Settings,
+    *,
+    after: date,
+    client: gspread.Client | None = None,
+) -> tuple[date | None, ShiftAssignment | None, list[str]]:
+    """Find the next morning tailgate after ``after`` in the spreadsheets.
+
+    Looks up to ``settings.tailgate_lookahead_days`` ahead. Each date is read
+    from its own year's spreadsheet, so near New Year the next year's file is
+    opened too (only if no meeting is left in the current one).
+
+    Returns ``(meeting_date, assignment, warnings)`` as find_next_tailgate.
+    Raises ``SheetNotConfiguredError`` / ``SheetReadError`` like fetch_summary.
+    """
+    until = after + timedelta(days=settings.tailgate_lookahead_days)
+    row = settings.tailgate_row()
+    roster_tab = settings.roster_tab_by_group[TAILGATE_GROUP]
+    tomorrow = after + timedelta(days=1)
+    client = client or _authorize_wrapped(settings, tomorrow.year)
+
+    for year in range(tomorrow.year, until.year + 1):
+        summary_grid, roster_grids = _read_tabs(settings, client, year, [roster_tab])
+        if year == tomorrow.year:
+            _check_date_row(settings, summary_grid, tomorrow)
+        roster = parse_roster(roster_grids[roster_tab], settings.roster_layouts[roster_tab])
+        meeting, assignment, warnings = find_next_tailgate(
+            summary_grid, roster,
+            after=max(after, date(year, 1, 1) - timedelta(days=1)),
+            until=min(until, date(year, 12, 31)),
+            layout=settings.summary_layout,
+            row=row,
+        )
+        if meeting is not None:
+            for w in warnings:
+                logger.warning(w)
+            return meeting, assignment, warnings
+    return None, None, []
+
+
+def _authorize_wrapped(settings: Settings, year: int) -> gspread.Client:
+    try:
+        return authorize(settings)
+    except GoogleAuthError as exc:
+        raise SheetReadError(describe_read_error(exc, year)) from exc

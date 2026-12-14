@@ -211,6 +211,7 @@ def post_result(
         return
 
     thread_lines = [f"@{u.group_handle} → {', '.join(u.display_names)}" for u in result.updates]
+    thread_lines += result.notes
     thread_lines += [f":warning: {w}" for w in result.skipped]
     thread_lines += [f":x: {e}" for e in result.errors]
 
@@ -223,6 +224,32 @@ def post_result(
             )
         except SlackApiError as exc:
             logger.error("Could not post thread detail: %s", exc.response["error"])
+
+
+def tailgate_reminder_text(group_id: str, meeting: date) -> str:
+    """The reminder posted the day before a morning tailgate, mentioning the group."""
+    day = f"{meeting:%A} {meeting.day} {meeting:%B}"
+    return (
+        f":sunrise: Reminder: <!subteam^{group_id}> you are on the morning tailgate "
+        f"tomorrow, {day}."
+    )
+
+
+def post_tailgate_reminder(
+    client: WebClient,
+    channel: str,
+    group_id: str,
+    meeting: date,
+) -> str | None:
+    """Post the tailgate reminder. Returns an error string, or None on success."""
+    try:
+        client.chat_postMessage(channel=channel, text=tailgate_reminder_text(group_id, meeting))
+    except SlackApiError as exc:
+        msg = f"Could not post the tailgate reminder in {channel}: {exc.response['error']}"
+        logger.error(msg)
+        return msg
+    logger.info("Posted the tailgate reminder in %s", channel)
+    return None
 
 
 def post_failure(
